@@ -1,0 +1,130 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        Int        @id @default(autoincrement())
+  name      String
+  email     String     @unique
+  password  String
+  type      String
+  avatar    String?
+  phone     String?
+  whatsapp  String?
+  createdAt DateTime   @default(now())
+  providers Provider[]
+  jobs      Job[]
+  proposals Proposal[]
+  reviews    Review[]
+  favorites  Favorite[]
+  jobVacancies JobVacancy[]
+}
+
+model Provider {
+  id           Int      @id @default(autoincrement())
+  userId       Int
+  user         User     @relation(fields: [userId], references: [id])
+  category     String
+  bio          String?
+  priceMin     Float?
+  priceMax     Float?
+  available    Boolean  @default(true)
+  city         String?
+  experience   String?
+  createdAt    DateTime @default(now())
+  photos       Photo[]
+  reviews    Review[]
+  favorites  Favorite[]
+}
+
+model Photo {
+  id         Int      @id @default(autoincrement())
+  providerId Int
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  url        String
+  caption    String?
+  createdAt  DateTime @default(now())
+}
+
+model Job {
+  id          Int        @id @default(autoincrement())
+  title       String
+  description String
+  category    String
+  budget      Float?
+  city        String?
+  status      String     @default("aberto")
+  userId      Int
+  user        User       @relation(fields: [userId], references: [id])
+  proposals   Proposal[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Proposal {
+  id          Int      @id @default(autoincrement())
+  jobId       Int
+  job         Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId      Int
+  user        User     @relation(fields: [userId], references: [id])
+  price       Float
+  description String
+  deadline    String?
+  status      String   @default("pendente")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model PasswordReset {
+  id        Int      @id @default(autoincrement())
+  email     String
+  token     String   @unique
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model Review {
+  id         Int      @id @default(autoincrement())
+  providerId Int
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id])
+  rating     Int      // 1 a 5 estrelas
+  comment    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Favorite {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  providerId Int
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, providerId]) // Não pode favoritar o mesmo prestador 2x
+}
+
+model JobVacancy {
+  id          Int      @id @default(autoincrement())
+  companyId   Int
+  company     User     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title       String
+  description String
+  category    String
+  salary      String?  // Ex: "R$ 1.500 - R$ 2.000" ou "A combinar"
+  workType    String?  // CLT, PJ, Temporário, etc
+  requirements String? // Requisitos da vaga
+  benefits    String?  // Benefícios (VT, VR, etc)
+  city        String?
+  status      String   @default("aberta") // aberta, fechada
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
