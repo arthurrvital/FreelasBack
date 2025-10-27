@@ -242,9 +242,6 @@ app.post("/password/forgot", async (req, res) => {
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + 1);
 
-    console.log('Prisma object:', prisma);
-    console.log('PasswordReset:', prisma.passwordReset);
-
     await prisma.passwordReset.create({
       data: {
         email,
@@ -264,7 +261,7 @@ app.post("/password/forgot", async (req, res) => {
             <p>Olá, ${user.name}!</p>
             <p>Você solicitou a recuperação de senha da sua conta no Freelas SJDR.</p>
             <p>Use o código abaixo para redefinir sua senha:</p>
-            <div style="background-color: #f5f5f5; padding: 20px; text-align: center; font-size: 24px; font-weight: bold; letter-spacing: 5px; margin: 20px 0;">
+            <div style="background-color: #f5f5f5; padding: 20px; text-align: center; font-size: 32px; font-weight: bold; letter-spacing: 8px; margin: 20px 0;">
               ${token}
             </div>
             <p style="color: #666;">Este código expira em 1 hora.</p>
