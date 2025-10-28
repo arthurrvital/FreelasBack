@@ -23,6 +23,7 @@ model User {
   reviews    Review[]
   favorites  Favorite[]
   jobVacancies JobVacancy[]
+  company   Company?
 }
 
 model Provider {
@@ -125,6 +126,21 @@ model JobVacancy {
   benefits    String?  // Benefícios (VT, VR, etc)
   city        String?
   status      String   @default("aberta") // aberta, fechada
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Company {
+  id          Int      @id @default(autoincrement())
+  userId      Int      @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  areaAtuacao String
+  city        String
+  phone       String
+  whatsapp    String
+  description String?
+  website     String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }

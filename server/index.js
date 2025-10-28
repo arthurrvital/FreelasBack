@@ -19,6 +19,11 @@ const resend = new Resend(process.env.RESEND_API_KEY);
 
 app.use(cors());
 app.use(express.json());
+app.use((req, res, next) => {
+  console.log(`📥 ${req.method} ${req.path}`);
+  console.log('Headers:', req.headers);
+  next();
+});
 app.use("/uploads", express.static(path.join(__dirname, "..", "uploads")));
 
 // --------------------- CONFIGURAÇÃO MULTER ---------------------
@@ -65,6 +70,22 @@ const authenticate = (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET || "segredo");
     req.user = decoded;
+    req.userId = decoded.userId || decoded.id;
+    next();
+  } catch (err) {
+    res.status(401).json({ error: "Token inválido" });
+  }
+};
+
+const authMiddleware = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) return res.status(401).json({ error: "Token não fornecido" });
+
+  const token = authHeader.split(" ")[1];
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || "segredo");
+    req.user = decoded;
+    req.userId = decoded.userId || decoded.id; // ← ESTA LINHA É IMPORTANTE
     next();
   } catch (err) {
     res.status(401).json({ error: "Token inválido" });
@@ -74,43 +95,62 @@ const authenticate = (req, res, next) => {
 // --------------------- ROTAS ---------------------
 // --------------------- FUNÇÃO PARA GERAR TOKEN ---------------------
 
-function generateResetToken() {
-  return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-}
 app.get("/", (req, res) => {
   res.json({ message: "API FREELAS SJDR funcionando 🚀" });
 });
 
 // --------------------- USUÁRIOS ---------------------
 
-app.post("/users/register", async (req, res) => {
-  const { name, email, password, type, phone, whatsapp } = req.body;
-  if (!name || !email || !password || !type)
-    return res.status(400).json({ error: "Nome, email, senha e tipo são obrigatórios" });
+app.post("/register", async (req, res) => {
+  const { name, email, password, type, accountType, phone, whatsapp } = req.body;
+  
+  if (!name || !email || !password)
+    return res.status(400).json({ error: "Nome, email e senha são obrigatórios" });
 
   try {
+    // Verificar se email já existe
+    const existingUser = await prisma.user.findUnique({
+      where: { email }
+    });
+
+    if (existingUser) {
+      return res.status(400).json({ error: "Email já cadastrado" });
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
+    
     const user = await prisma.user.create({
       data: { 
         name, 
         email, 
         password: hashedPassword, 
-        type,
+        type: accountType || type,
         phone: phone || null,
         whatsapp: whatsapp || null,
       },
     });
+
+    // CRIAR TOKEN JWT
+    const token = jwt.sign(
+      { userId: user.id, email: user.email, type: user.type },
+      process.env.JWT_SECRET || "segredo",
+      { expiresIn: '7d' }
+    );
+
     res.json({ 
-    id: user.id, 
-   name: user.name, 
-   email: user.email, 
-    type: user.type,
-   phone: user.phone,
-   whatsapp: user.whatsapp,
-});
-  
+      token,
+      user: {
+        id: user.id, 
+        name: user.name, 
+        email: user.email, 
+        type: user.type,
+        phone: user.phone,
+        whatsapp: user.whatsapp,
+      }
+    });
   } catch (err) {
-    res.status(400).json({ error: "Erro ao criar usuário", details: err.message });
+    console.error('Erro ao registrar usuário:', err);
+    res.status(500).json({ error: "Erro ao criar usuário" });
   }
 });
 
@@ -126,7 +166,7 @@ app.post("/users/login", async (req, res) => {
     if (!valid) return res.status(401).json({ error: "Senha incorreta" });
 
     const token = jwt.sign(
-      { id: user.id, type: user.type },
+      { userId: user.id, id: user.id, type: user.type }, 
       process.env.JWT_SECRET || "segredo",
       { expiresIn: "7d" }
     );
@@ -218,6 +258,11 @@ app.put("/users/me", authenticate, async (req, res) => {
     res.status(500).json({ error: "Erro ao atualizar perfil", details: err.message });
   }
 });
+
+// Função para gerar código de 6 dígitos
+function generateResetToken() {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
 
 // --------------------- RECUPERAÇÃO DE SENHA ---------------------
 
@@ -545,7 +590,11 @@ app.get("/providers", async (req, res) => {
   try {
     const where = {};
     if (category) where.category = category;
-    if (city) where.city = { contains: city, mode: 'insensitive' };
+    if (city) {
+      where.city = {
+       contains: decodeURIComponent(city),
+  };
+}
     if (available !== undefined) where.available = available === 'true';
     if (minPrice) where.priceMin = { gte: parseFloat(minPrice) };
     if (maxPrice) where.priceMax = { lte: parseFloat(maxPrice) };
@@ -569,7 +618,25 @@ app.get("/providers", async (req, res) => {
     });
     res.json(providers);
   } catch (err) {
-    res.status(500).json({ error: "Erro ao buscar prestadores" });
+  console.error('Erro completo:', err);
+  res.status(500).json({ 
+    error: "Erro ao buscar prestadores",
+    details: err.message 
+  });
+}
+});
+
+// Buscar categorias únicas
+app.get("/categories", async (req, res) => {
+  try {
+    const providers = await prisma.provider.findMany({
+      select: { category: true },
+      distinct: ['category'],
+    });
+    const categories = providers.map(p => p.category).filter(Boolean);
+    res.json(categories);
+  } catch (err) {
+    res.status(500).json({ error: "Erro ao buscar categorias" });
   }
 });
 
@@ -646,7 +713,6 @@ app.delete("/providers/:id", authenticate, async (req, res) => {
     res.status(500).json({ error: "Erro ao deletar prestador", details: err.message });
   }
 });
-
 // --------------------- FOTOS DO PORTFÓLIO ---------------------
 
 app.post("/providers/:id/photos", authenticate, upload.single("photo"), async (req, res) => {
@@ -1590,7 +1656,7 @@ app.get("/job-vacancies/:id", async (req, res) => {
 });
 
 // Listar minhas vagas (empresa)
-app.get("/my-vacancies", authenticate, async (req, res) => {
+app.get("/my-job-vacancies", authMiddleware, async (req, res) => {
   try {
     const vacancies = await prisma.jobVacancy.findMany({
       where: { companyId: req.user.id },
@@ -1709,8 +1775,167 @@ app.get("/job-vacancies/:id/apply", async (req, res) => {
   }
 });
 
+// --------------------- EMPRESAS ---------------------
+
+// Criar perfil de empresa
+app.post("/companies", authMiddleware, async (req, res) => {
+  console.log("🎯 Rota /companies foi acessada!");
+  console.log("User ID:", req.userId || req.user?.id);
+  console.log("Body:", req.body);
+  
+  const { name, areaAtuacao, city, phone, whatsapp, description, website } = req.body;
+
+  try {
+    const userId = req.userId || req.user.id;
+    
+    const existingCompany = await prisma.company.findUnique({
+      where: { userId: userId }
+    });
+
+    if (existingCompany) {
+      return res.status(400).json({ error: "Usuário já possui uma empresa cadastrada" });
+    }
+
+    const company = await prisma.company.create({
+      data: {
+        userId: userId,
+        name,
+        areaAtuacao,
+        city,
+        phone,
+        whatsapp: whatsapp || null,
+        description: description || null,
+        website: website || null,
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          }
+        }
+      }
+    });
+
+    res.status(201).json(company);
+  } catch (err) {
+    console.error('Erro ao criar empresa:', err);
+    res.status(500).json({ error: "Erro ao criar empresa", details: err.message });
+  }
+});
+
+// Listar empresas
+app.get("/companies", async (req, res) => {
+  const { city, areaAtuacao } = req.query;
+
+  try {
+    const where = {};
+    if (city) where.city = { contains: decodeURIComponent(city) };
+    if (areaAtuacao) where.areaAtuacao = { contains: decodeURIComponent(areaAtuacao) };
+
+    const companies = await prisma.company.findMany({
+      where,
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatar: true,
+          }
+        }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    res.json(companies);
+  } catch (err) {
+    console.error('Erro ao buscar empresas:', err);
+    res.status(500).json({ error: "Erro ao buscar empresas" });
+  }
+});
+
+// Buscar empresa específica
+app.get("/companies/:id", async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const company = await prisma.company.findUnique({
+      where: { id: parseInt(id) },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatar: true,
+          }
+        }
+      }
+    });
+
+    if (!company) {
+      return res.status(404).json({ error: "Empresa não encontrada" });
+    }
+
+    res.json(company);
+  } catch (err) {
+    console.error('Erro ao buscar empresa:', err);
+    res.status(500).json({ error: "Erro ao buscar empresa" });
+  }
+});
+
+// Atualizar empresa
+app.put("/companies/:id", authenticate, async (req, res) => {
+  const { id } = req.params;
+  const { name, areaAtuacao, city, phone, whatsapp, description, website } = req.body;
+
+  try {
+    const company = await prisma.company.findUnique({
+      where: { id: parseInt(id) }
+    });
+
+    if (!company) {
+      return res.status(404).json({ error: "Empresa não encontrada" });
+    }
+
+    if (company.userId !== req.userId) {
+      return res.status(403).json({ error: "Sem permissão para editar esta empresa" });
+    }
+
+    const updatedCompany = await prisma.company.update({
+      where: { id: parseInt(id) },
+      data: {
+        name,
+        areaAtuacao,
+        city,
+        phone,
+        whatsapp,
+        description,
+        website,
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          }
+        }
+      }
+    });
+
+    res.json(updatedCompany);
+  } catch (err) {
+    console.error('Erro ao atualizar empresa:', err);
+    res.status(500).json({ error: "Erro ao atualizar empresa" });
+  }
+});
+
 // --------------------- SERVER ---------------------
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Servidor rodando na porta ${PORT}`);
 });
+
